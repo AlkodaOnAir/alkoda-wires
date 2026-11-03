@@ -71,8 +71,22 @@ function _demoDisableImageSearch() {
   btn.removeAttribute('data-i18n-title');
   btn.title = 'Online image search is not available in this demo';
   btn.style.cursor = 'not-allowed';
-  btn.style.opacity = '0.4';
-  btn.style.filter = 'grayscale(1)';
+  // Mention lisible sous le logo grisé (2026-11-03, sa demande) : le grisé porte sur le logo
+  // seul, pour que la phrase reste lisible.
+  var logo = document.getElementById('pick-image-search-logo');
+  if (logo) {
+    logo.style.opacity = '0.4';
+    logo.style.filter = 'grayscale(1)';
+    btn.style.flexDirection = 'column';
+    btn.style.gap = '6px';
+    var note = document.createElement('span');
+    note.textContent = 'Disabled in this demo';
+    note.style.cssText = 'font-family:var(--mono);font-size:11px;letter-spacing:1px;color:var(--textdim)';
+    btn.appendChild(note);
+  } else {
+    btn.style.opacity = '0.4';
+    btn.style.filter = 'grayscale(1)';
+  }
   btn.addEventListener('click', function (e) {
     e.preventDefault();
     e.stopImmediatePropagation();

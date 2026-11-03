@@ -239,6 +239,56 @@ function uuid() {
   );
 }
 
+// ── Fenêtres qui rétrécissent pour tenir à l'écran (2.0.0, sa décision du 03-11) ──
+// Configuration image et Export : la fenêtre entière, contenu compris, est réduite d'un bloc
+// (zoom CSS) jusqu'à tenir dans la hauteur et la largeur de l'écran ; jamais agrandie. Avant,
+// Configuration image dépassait 90 % de la hauteur et son bas (Appliquer) était coupé :
+// avec une forme sur un écran 1920×1080 à 125 %, et même avec une image sur un portable.
+// ⚠️ Dans une fenêtre réduite, getBoundingClientRect et les clientX de la souris sont à
+// l'échelle de l'écran, mais les tailles (clientWidth, offsetWidth) et les positions posées
+// en style restent à l'échelle de la fenêtre : toute mesure d'écran utilisée pour placer ou
+// calculer à l'intérieur se divise par _zoomDe(élément). Mesuré le 03-11 (Chromium 152).
+// window._xFenetreAjustee = false en console : plus de réduction (fenêtres rouvertes à 100 %).
+const _FENETRES_AJUSTEES = { 'modal-remove-bg': 0.9, 'export-modal': 0.94 }; // part de la hauteur de l'écran
+function _zoomDe(el) {
+  const z = el && el.currentCSSZoom;
+  return z > 0 ? z : 1;
+}
+// Taille d'un élément à l'échelle de sa fenêtre (et non de l'écran).
+function _rectALEchelle(el) {
+  const r = el.getBoundingClientRect(), z = _zoomDe(el);
+  return { width: r.width / z, height: r.height / z };
+}
+function _ajusterFenetre(box, part) {
+  if (window._xFenetreAjustee === false) { box.style.zoom = ''; box.style.maxHeight = ''; box.style.maxWidth = ''; return; }
+  // Plus de plafond : c'est la réduction qui fait tenir la fenêtre, sans rien couper.
+  box.style.maxHeight = 'none';
+  box.style.maxWidth  = 'none';
+  const z = _zoomDe(box);
+  const r = box.getBoundingClientRect();
+  const h = r.height / z, w = r.width / z;   // taille à 100 %
+  if (!h || !w) return;
+  const s = Math.max(0.4, Math.min(1, window.innerHeight * part / h, window.innerWidth * 0.98 / w));
+  if (Math.abs(s - z) > 0.002) box.style.zoom = s >= 0.999 ? '' : String(s);
+}
+function _initFenetresAjustees() {
+  const boites = Object.entries(_FENETRES_AJUSTEES)
+    .map(([id, part]) => [document.querySelector('#' + id + ' > .modal-box'), part])
+    .filter(([box]) => box);
+  const tout = () => boites.forEach(([box, part]) => _ajusterFenetre(box, part));
+  // Le contenu change de hauteur (forme, vue Arrière, onglet d'export…) : la fenêtre change de taille.
+  // Recalcul sans effet quand la réduction est déjà la bonne, donc pas de boucle.
+  if (window.ResizeObserver) {
+    const ro = new ResizeObserver(entries => entries.forEach(en => {
+      const b = boites.find(([box]) => box === en.target);
+      if (b) _ajusterFenetre(b[0], b[1]);
+    }));
+    boites.forEach(([box]) => ro.observe(box));
+  }
+  window.addEventListener('resize', tout);
+  tout();
+}
+
 // ── sortCats — ordre d'affichage commun à toutes les listes ──
 // Les catégories épinglées (`pinned`) passent devant, le reste suit par ordre
 // alphabétique du libellé traduit. Une seule source pour les quatre endroits
@@ -339,6 +389,7 @@ window.addEventListener('DOMContentLoaded', async () => {
   initZones();
   initExportDialog();
   if (typeof initExportMenu === 'function') initExportMenu();
+  _initFenetresAjustees();
 
   // Suivi état fullscreen
   if (window.electronAPI?.onFullscreenChange) {
@@ -549,9 +600,16 @@ function _pasteNodes() {
   newIds.forEach(nid => { if (typeof _assignPasteNumbering === 'function') _assignPasteNumbering(nid); });
   if (newIds.length === 1) {
     selectNode(newIds[0]);
-  } else if (newIds.length > 1 && typeof selectMulti === 'function') {
-    newIds.forEach(id => APP.selMulti.add(id));
-    openMultiPanel();
+  } else if (newIds.length > 1 && window._xPasteSelMulti !== false) {
+    // Les appareils collés restent sélectionnés ensemble, pour les déplacer d'un bloc (1.6.1, sa
+    // demande) : même marquage que la sélection au cadre (_applyMarqueeSelect, canvas.js). Avant,
+    // la condition testait une fonction selectMulti qui n'a jamais existé : rien n'était sélectionné.
+    // Sécurité anti-régression : window._xPasteSelMulti = false → plus aucune sélection au collage.
+    newIds.forEach(id => {
+      APP.selMulti.add(id);
+      document.getElementById(`n-${id}`)?.classList.add('sel-multi');
+    });
+    if (typeof openMultiPanel === 'function') openMultiPanel();
   }
   setDirty();
 }

@@ -2239,12 +2239,14 @@ function _renderPortDots() {
           finirSurvol();
         }
 
-        const zR = document.getElementById('rmbg-ports-zone').getBoundingClientRect();
+        const zEl = document.getElementById('rmbg-ports-zone');
+        const zR = zEl.getBoundingClientRect();
+        const zz = _zoomDe(zEl);   // fenêtre réduite pour tenir à l'écran (app.js, _ajusterFenetre)
         const rc = _getImgContainRect();
         const st = startPos.get(p.id);
         if (!st) return;
-        const nx = (ev.clientX - zR.left - rc.left) / rc.width;
-        const ny = (ev.clientY - zR.top  - rc.top)  / rc.height;
+        const nx = ((ev.clientX - zR.left) / zz - rc.left) / rc.width;
+        const ny = ((ev.clientY - zR.top)  / zz - rc.top)  / rc.height;
         // Le point saisi reste SOUS le curseur, y compris juste apres une bascule de
         // face : startPos est alors repris sur les positions courantes, si bien que ce
         // calcul ramene le port sous la souris au lieu de le laisser en arriere.
@@ -2741,7 +2743,7 @@ function _renderPortList(scrollToLast = false) {
       const row = window._xScrollToNewPort === false ? null
         : list.querySelector(`.port-list-item[data-port-id="${CSS.escape(String(_rmbgActivePortListId))}"]`);
       if (!row) { list.scrollTop = list.scrollHeight; return; }
-      const rowTop = row.getBoundingClientRect().top - list.getBoundingClientRect().top + list.scrollTop;
+      const rowTop = (row.getBoundingClientRect().top - list.getBoundingClientRect().top) / _zoomDe(list) + list.scrollTop;
       list.scrollTop = rowTop - (list.clientHeight - row.offsetHeight) / 2;
     });
   }
@@ -3820,7 +3822,12 @@ function _applyEditToNode(sid, { name, short, cat }) {
     _saveActiveRmbgSide();
     rearData      = _rmbgFinalizeSide('rear');
     rearDeleted   = !!node.imgRear && !_rmbgHasRearImage();
-    frontFromRear = rearDeleted && (_rmbgOriginal || null) === (node.imgRear_original || node.imgRear);
+    // L'Avant n'a été remplacée par l'ancienne Arrière que si son image a vraiment changé : quand les deux
+    // faces partagent la même image de base (image avant + arrière côte à côte), supprimer l'Arrière
+    // passait sinon pour une suppression de l'Avant (hauteur manuelle perdue). 2.0.0, 22-10 ; 1.6.1.
+    // Sécurité anti-régression : window._xFrontFromRearStrict = false → ancienne comparaison.
+    frontFromRear = rearDeleted && (_rmbgOriginal || null) === (node.imgRear_original || node.imgRear)
+      && (window._xFrontFromRearStrict === false || (_rmbgOriginal || null) !== (node.img_original || node.img || null));
   }
 
   const oldPorts = sideAware ? [...(node.ports || []), ...(node.portsRear || [])] : (node.ports || []);
@@ -4787,9 +4794,10 @@ function _openRmbgModal(dataUrl) {
   // est sans effet, autant que la souris le dise avant d'essayer.
   document.getElementById('rmbg-ports-zone').addEventListener('mousemove', function(e) {
     const zR = this.getBoundingClientRect();
+    const zz = _zoomDe(this);   // fenêtre réduite pour tenir à l'écran (app.js, _ajusterFenetre)
     const r  = _getImgContainRect();
-    const nx = (e.clientX - zR.left - r.left) / r.width;
-    const ny = (e.clientY - zR.top  - r.top)  / r.height;
+    const nx = ((e.clientX - zR.left) / zz - r.left) / r.width;
+    const ny = ((e.clientY - zR.top)  / zz - r.top)  / r.height;
     const inImage = nx >= 0 && nx <= 1 && ny >= 0 && ny <= 1;
     const allowed = inImage
       && (!_currentShape || !_shapeImgData || _isInsideShape(nx, ny));
@@ -4808,6 +4816,7 @@ function _openRmbgModal(dataUrl) {
 
     const z = document.getElementById('rmbg-ports-zone');
     const zR = z.getBoundingClientRect();
+    const zz = _zoomDe(z);   // écarts de souris (écran) ramenés à l'échelle de la fenêtre réduite
     const startX = e.clientX, startY = e.clientY;
     let isDrag = false;
 
@@ -4819,13 +4828,13 @@ function _openRmbgModal(dataUrl) {
       const dx = ev.clientX - startX, dy = ev.clientY - startY;
       if (!isDrag && Math.hypot(dx, dy) > 6) isDrag = true;
       if (!isDrag) return;
-      const x1 = Math.min(startX, ev.clientX) - zR.left;
-      const y1 = Math.min(startY, ev.clientY) - zR.top;
+      const x1 = (Math.min(startX, ev.clientX) - zR.left) / zz;
+      const y1 = (Math.min(startY, ev.clientY) - zR.top)  / zz;
       selBox.style.display = 'block';
       selBox.style.left   = x1 + 'px';
       selBox.style.top    = y1 + 'px';
-      selBox.style.width  = Math.abs(dx) + 'px';
-      selBox.style.height = Math.abs(dy) + 'px';
+      selBox.style.width  = Math.abs(dx) / zz + 'px';
+      selBox.style.height = Math.abs(dy) / zz + 'px';
     };
 
     const onUp = ev => {
@@ -4848,8 +4857,8 @@ function _openRmbgModal(dataUrl) {
         }
         // Clic rapide → ajouter un port
         const r = _getImgContainRect();
-        const nx = (ev.clientX - zR.left - r.left) / r.width;
-        const ny = (ev.clientY - zR.top  - r.top)  / r.height;
+        const nx = ((ev.clientX - zR.left) / zz - r.left) / r.width;
+        const ny = ((ev.clientY - zR.top)  / zz - r.top)  / r.height;
         // Hors de l'image : ne rien faire. La zone de clic est plus grande que l'image
         // (celle-ci est centrée dedans, avec des marges), et les coordonnées étaient
         // ramenées de force dans [0,1] — un clic à côté posait donc un port collé au
@@ -4866,10 +4875,10 @@ function _openRmbgModal(dataUrl) {
         _updateConfirmBtn();
       } else {
         // Drag → sélection rectangle
-        const rx1 = Math.min(startX, ev.clientX) - zR.left;
-        const ry1 = Math.min(startY, ev.clientY) - zR.top;
-        const rx2 = Math.max(startX, ev.clientX) - zR.left;
-        const ry2 = Math.max(startY, ev.clientY) - zR.top;
+        const rx1 = (Math.min(startX, ev.clientX) - zR.left) / zz;
+        const ry1 = (Math.min(startY, ev.clientY) - zR.top)  / zz;
+        const rx2 = (Math.max(startX, ev.clientX) - zR.left) / zz;
+        const ry2 = (Math.max(startY, ev.clientY) - zR.top)  / zz;
         const rc = _getImgContainRect();
         if (!e.shiftKey) _selectedPortIds.clear();
         _anPorts.forEach(p => {
@@ -5146,18 +5155,22 @@ function _cropRefRect() {
 
 function _imgToDom(ix, iy) {
   const img = document.getElementById('rmbg-prev-img');
+  const pv  = document.getElementById('rmbg-preview');
   const r = img.getBoundingClientRect();
-  const pr = document.getElementById('rmbg-preview').getBoundingClientRect();
-  const scaleX = r.width  / _imgNatW;
-  const scaleY = r.height / _imgNatH;
+  const pr = pv.getBoundingClientRect();
+  // Mesures d'écran ramenées à l'échelle de la fenêtre réduite (app.js, _ajusterFenetre) :
+  // elles servent à placer le cadre en style, à l'intérieur de la fenêtre.
+  const zz = _zoomDe(pv);
+  const scaleX = r.width  / zz / _imgNatW;
+  const scaleY = r.height / zz / _imgNatH;
   return {
-    x: (r.left - pr.left) + ix * scaleX,
-    y: (r.top  - pr.top)  + iy * scaleY,
+    x: (r.left - pr.left) / zz + ix * scaleX,
+    y: (r.top  - pr.top)  / zz + iy * scaleY,
     scaleX, scaleY,
-    imgLeft: r.left - pr.left,
-    imgTop:  r.top  - pr.top,
-    imgW: r.width,
-    imgH: r.height,
+    imgLeft: (r.left - pr.left) / zz,
+    imgTop:  (r.top  - pr.top)  / zz,
+    imgW: r.width  / zz,
+    imgH: r.height / zz,
   };
 }
 
@@ -5167,7 +5180,7 @@ function _imgToDom(ix, iy) {
 function _cropToDom(ix, iy) {
   if (!_cropZoomOn()) return _imgToDom(ix, iy); // eteint : l'image porte tout le cadrage
   const pv = document.getElementById('rmbg-preview');
-  const pr = pv ? pv.getBoundingClientRect() : { width: 0, height: 0 };
+  const pr = pv ? _rectALEchelle(pv) : { width: 0, height: 0 };
   const o = _cropPhotoOrigin();
   return {
     x: pr.width  / 2 + _cropS * (ix - _cropVue.x),
@@ -5263,7 +5276,7 @@ function _applyCropPreviewZoom(ref) {
   const img = document.getElementById('rmbg-prev-img');
   const pv  = document.getElementById('rmbg-preview');
   if (!img || !pv || !_imgNatW || !_imgNatH || !_cropRect) return;
-  const pr = pv.getBoundingClientRect();
+  const pr = _rectALEchelle(pv);
   if (!pr.width || !pr.height) return;
   if (!_cropZoomOn()) { img.style.transform = ''; img.style.clipPath = ''; return; }
 
@@ -5325,6 +5338,7 @@ function _initCropDrag() {
     drag = {
       handle: handle || 'move',
       startX: e.clientX, startY: e.clientY,
+      zoom: _zoomDe(box),   // écarts de souris (écran) ramenés à l'échelle de la fenêtre réduite
       startRect: { ..._cropRect },
       startOff:  { ..._imgOff },
       scaleX: info.scaleX, scaleY: info.scaleY,
@@ -5341,8 +5355,8 @@ function _initCropDrag() {
 
   const onMove = (e) => {
     if (!drag) return;
-    const dx = (e.clientX - drag.startX) / drag.scaleX;
-    const dy = (e.clientY - drag.startY) / drag.scaleY;
+    const dx = (e.clientX - drag.startX) / drag.zoom / drag.scaleX;
+    const dy = (e.clientY - drag.startY) / drag.zoom / drag.scaleY;
     let { x, y, w, h } = drag.startRect;
     const MIN = 10;
 
@@ -5650,7 +5664,9 @@ function _initRmbgModal() {
         // Vue effacée par la croix d'un onglet : l'appareil avait une Arrière, la fenêtre n'en a plus.
         // frontFromRear : c'est l'Avant qui a été effacé, l'ancienne Arrière est devenue l'Avant.
         const rearDeleted   = !!node.imgRear && !_rmbgHasRearImage();
-        const frontFromRear = rearDeleted && !!frontData && frontData.img_original === (node.imgRear_original || node.imgRear);
+        // Même règle que dans la fenêtre de modification : l'image de l'Avant doit avoir changé (2.0.0, 22-10 ; 1.6.1).
+        const frontFromRear = rearDeleted && !!frontData && frontData.img_original === (node.imgRear_original || node.imgRear)
+          && (window._xFrontFromRearStrict === false || frontData.img_original !== (node.img_original || node.img || null));
 
         // Ports dont le flag "double" (dual) change dans un sens ou l'autre, OU
         // qui ont été supprimés purement et simplement : l'appartenance (in/out)
