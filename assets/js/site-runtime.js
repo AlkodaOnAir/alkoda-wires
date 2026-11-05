@@ -627,12 +627,19 @@ function loadTurnstile() {
 
 // Prépare un jeton de vérification (dès que la souris passe sur un bouton, ou au
 // clic). Un jeton ne sert qu'une fois : le suivant est préparé à la demande.
+//
+// Rend { token, raison, at } (2026-11-05). Sans jeton, `raison` dit POURQUOI, et
+// la fonction Cloudflare la range telle quelle : « blocked » (la vérification n'a
+// pas pu se charger : bloqueur, navigateur strict), « timeout » (pas de réponse à
+// temps), « error » (erreur signalée, navigateur non pris en charge). Avant, la
+// page n'envoyait que « rien », et ces trois cas se confondaient avec une panne
+// chez nous (`unavailable`).
 function prepareTurnstileToken() {
   if (!TURNSTILE_SITE_KEY) return null;
   if (turnstileToken) return turnstileToken;
   turnstileToken = loadTurnstile().then((api) => new Promise((resolve) => {
     if (!api) {
-      resolve(null);
+      resolve({ token: null, raison: "blocked", at: Date.now() });
       return;
     }
     // Jamais visible : même si Cloudflare voulait poser une question, ce cadre
@@ -642,29 +649,30 @@ function prepareTurnstileToken() {
     holder.style.cssText = "position:fixed;left:0;top:0;width:0;height:0;overflow:hidden;";
     document.body.appendChild(holder);
     let done = false;
-    const finish = (token) => {
+    const finish = (token, raison) => {
       if (done) return;
       done = true;
       window.setTimeout(() => {
         try { api.remove(widgetId); } catch {}
         holder.remove();
       }, 0);
-      resolve(typeof token === "string" && token ? token : null);
+      const ok = typeof token === "string" && token;
+      resolve({ token: ok ? token : null, raison: ok ? null : raison, at: Date.now() });
     };
     let widgetId = null;
     try {
       widgetId = api.render(holder, {
         sitekey: TURNSTILE_SITE_KEY,
         appearance: "interaction-only",
-        callback: finish,
-        "error-callback": () => finish(null),
-        "timeout-callback": () => finish(null),
-        "unsupported-callback": () => finish(null)
+        callback: (token) => finish(token, "error"),
+        "error-callback": () => finish(null, "error"),
+        "timeout-callback": () => finish(null, "timeout"),
+        "unsupported-callback": () => finish(null, "error")
       });
     } catch {
-      finish(null);
+      finish(null, "error");
     }
-    window.setTimeout(() => finish(null), 8000);
+    window.setTimeout(() => finish(null, "timeout"), 8000);
   }));
   // Un jeton expire au bout de cinq minutes : on n'en garde pas un plus vieux.
   const prepared = turnstileToken;
@@ -674,11 +682,28 @@ function prepareTurnstileToken() {
   return turnstileToken;
 }
 
-function takeTurnstileToken(waitMs) {
+// Prend le jeton en préparation pour CE clic, SANS encore fixer d'attente : le
+// suivant clic en préparera un neuf.
+function takeTurnstilePending() {
   const pending = prepareTurnstileToken();
   turnstileToken = null;
+  return pending;
+}
+
+// L'attente commence ICI, au vrai départ du téléchargement (2026-11-05). Dans la
+// fenêtre « e-mail facultatif », elle commençait à l'OUVERTURE de la fenêtre :
+// un jeton arrivé après 2,5 s était perdu, même si le visiteur y restait 20 s.
+// Un jeton de plus de quatre minutes n'est plus envoyé (il expire à cinq).
+function waitForTurnstile(pending, waitMs) {
   if (!pending) return Promise.resolve(null);
-  return Promise.race([pending, new Promise((resolve) => window.setTimeout(() => resolve(null), waitMs))]);
+  const tooLate = new Promise((resolve) => window.setTimeout(() => resolve({ token: null, raison: "timeout" }), waitMs));
+  return Promise.race([pending, tooLate]).then((result) => (
+    result && result.token && Date.now() - result.at > 4 * 60 * 1000 ? { token: null, raison: "timeout" } : result
+  ));
+}
+
+function takeTurnstileToken(waitMs) {
+  return waitForTurnstile(takeTurnstilePending(), waitMs);
 }
 
 // Le lien du fichier avec son ticket ; le lien d'origine si quoi que ce soit échoue.
@@ -693,12 +718,15 @@ async function ticketedDownloadUrl(rawUrl, tokenPromise) {
   const source = downloadSource();
   if (source) url.searchParams.set("source", source);
   try {
-    const token = tokenPromise ? await tokenPromise : null;
+    const verification = tokenPromise ? await tokenPromise : null;
+    const token = verification && verification.token ? verification.token : null;
+    // Sans jeton, la raison ; sans vérification du tout (clé absente), rien.
+    const turnstileRaison = !token && verification ? verification.raison || null : null;
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), 3000);
     const response = await fetch(`${WIRES_DOWNLOADS_ORIGIN}/ticket`, {
       method: "POST",
-      body: JSON.stringify({ fichier: decodeURIComponent(url.pathname.slice(1)), source, turnstile: token }),
+      body: JSON.stringify({ fichier: decodeURIComponent(url.pathname.slice(1)), source, turnstile: token, turnstileRaison }),
       credentials: "omit",
       signal: controller.signal
     });
@@ -780,8 +808,9 @@ function openDownloadSignupModal(downloadButton, downloadUrl) {
     url: downloadUrl,
     filename: downloadButton.dataset.downloadFilename || "",
     guideHref: downloadButton.dataset.guideTarget || "",
-    // La vérification invisible tourne pendant que la fenêtre est ouverte.
-    token: takeTurnstileToken(2500)
+    // La vérification invisible tourne pendant que la fenêtre est ouverte ; son
+    // attente ne commence qu'au départ du téléchargement (startPendingDownload).
+    token: takeTurnstilePending()
   };
   downloadSignupReturnFocus = downloadButton;
 
@@ -815,7 +844,7 @@ function startPendingDownload() {
     scrollToPageTarget(guideUrl.hash);
   }
 
-  ticketedDownloadUrl(url, token).then((href) => {
+  ticketedDownloadUrl(url, waitForTurnstile(token, 2500)).then((href) => {
     const fileLink = document.createElement("a");
     fileLink.href = href;
     fileLink.download = filename;
