@@ -607,6 +607,47 @@ function downloadSource() {
 }
 downloadSource();
 
+// Le site d'où la personne est arrivée sur le nôtre (2026-11-30) : « google.com »,
+// « discord.com »… ou « direct » (adresse tapée, favori, application). Seulement le
+// NOM du site, jamais l'adresse de la page. Retenu à la PREMIÈRE page de la visite :
+// les pages suivantes ont notre propre site pour origine.
+const ARRIVAL_KEY = "wires-download-arrival";
+const ARRIVAL_PATTERN = /^[a-z0-9][a-z0-9.-]{0,99}$/;
+function arrivalSite() {
+  try {
+    let kept = sessionStorage.getItem(ARRIVAL_KEY);
+    if (kept === null) {
+      let host = "";
+      try { host = document.referrer ? new URL(document.referrer).hostname.toLowerCase() : ""; } catch {}
+      host = host.replace(/^www\./, "");
+      // Venue de notre propre site sans rien retenu (onglet ouvert à part) : inconnu.
+      if (host !== "alkoda-wires.com") {
+        kept = host || "direct";
+        sessionStorage.setItem(ARRIVAL_KEY, kept);
+      }
+    }
+    return kept && ARRIVAL_PATTERN.test(kept) ? kept : null;
+  } catch {
+    return null;
+  }
+}
+arrivalSite();
+
+// La taille de l'écran (« 1920x1080 ») et le temps passé sur la page avant le
+// téléchargement, en secondes (2026-11-30). Rien d'autre.
+function pageMeasures() {
+  let ecran = null;
+  try {
+    const w = Math.round(window.screen.width), h = Math.round(window.screen.height);
+    if (w > 0 && h > 0) ecran = `${w}x${h}`;
+  } catch {}
+  let tempsSurPage = null;
+  try {
+    tempsSurPage = Math.max(0, Math.round(performance.now() / 1000));
+  } catch {}
+  return { ecran, tempsSurPage, arrivee: arrivalSite() };
+}
+
 let turnstileApi = null;
 let turnstileToken = null;
 
@@ -715,6 +756,8 @@ async function ticketedDownloadUrl(rawUrl, tokenPromise) {
     return rawUrl;
   }
   if (url.origin !== WIRES_DOWNLOADS_ORIGIN) return rawUrl;
+  // Mesuré au clic, avant toute attente.
+  const mesures = pageMeasures();
   const source = downloadSource();
   if (source) url.searchParams.set("source", source);
   try {
@@ -726,7 +769,8 @@ async function ticketedDownloadUrl(rawUrl, tokenPromise) {
     const timer = window.setTimeout(() => controller.abort(), 3000);
     const response = await fetch(`${WIRES_DOWNLOADS_ORIGIN}/ticket`, {
       method: "POST",
-      body: JSON.stringify({ fichier: decodeURIComponent(url.pathname.slice(1)), source, turnstile: token, turnstileRaison }),
+      body: JSON.stringify({ fichier: decodeURIComponent(url.pathname.slice(1)), source, turnstile: token, turnstileRaison,
+        ecran: mesures.ecran, tempsSurPage: mesures.tempsSurPage, arrivee: mesures.arrivee }),
       credentials: "omit",
       signal: controller.signal
     });
