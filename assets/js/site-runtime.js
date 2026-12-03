@@ -924,6 +924,9 @@ function submitDownloadSignup(form, email) {
     email_address_check: "",
     locale: form.dataset.brevoLocale || document.documentElement.lang || "en"
   };
+  // La langue de la page, enregistrée dans la fiche du contact (attribut Brevo « LANGUE », 2026-12-03) :
+  // pour écrire à chaque inscrit dans sa langue. Brevo ne la garde que si le formulaire a un champ LANGUE.
+  fields.LANGUE = fields.locale;
 
   Object.entries(fields).forEach(([name, value]) => {
     const field = document.createElement("input");
